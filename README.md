@@ -33,7 +33,9 @@ Check it at http://localhost:3001/api/health. Then run the frontend (`npm run de
 | `npm run seed -- --reset` | **Deletes all content and uploaded photos** (not admin users), then seeds again. |
 | `npm run create-admin` | Creates an admin user (asks for username and password). |
 | `npm run dev` / `npm start` | Starts the API (with or without auto-restart). |
-| `npm run reminders` | Sends due membership renewal reminders. Schedule it **once a day** (for example a Railway cron service, like SLNA's backup job). |
+| `npm run reminders` | Sends due membership renewal reminders. Schedule it **once a day** (for example a Railway cron service, like the backup job). |
+| `npm run backup` | Full database backup: `pg_dump`, gzipped, straight to the backups bucket (`BACKUP_R2_*`), then deletes backups older than `BACKUP_RETENTION_DAYS` (14). Emails `BACKUP_ALERT_EMAIL` if it fails. Runs nightly as its own Railway cron service built from `Dockerfile.backup` (PostgreSQL 18 `pg_dump`). |
+| `npm run download-backup -- --list` / `--latest` | Lists backups, or downloads one into `db/backups/` (Git-ignored) as plain SQL for `psql -f`. |
 
 ## API
 
