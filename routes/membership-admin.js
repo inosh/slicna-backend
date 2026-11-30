@@ -961,7 +961,7 @@ router.post('/members/:id/reactivate', form, async (req, res, next) => {
 router.get('/settings', async (req, res, next) => {
   try {
     const [fees, settings] = await Promise.all([M.loadFees(), M.loadSettings()]);
-    res.json({ fees: Object.values(fees), bank: settings.bank, event_bank: settings.eventBank, grace_days: settings.graceDays, notice_days: settings.noticeDays, email_configured: emailConfigured() });
+    res.json({ fees: Object.values(fees), bank: settings.bank, event_bank: settings.eventBank, grace_days: settings.graceDays, notice_days: settings.noticeDays, email_configured: emailConfigured(), reminder_daily_limit: settings.reminderDailyLimit });
   } catch (err) {
     next(err);
   }
@@ -985,6 +985,10 @@ const SETTINGS_GROUPS = {
   renewals: {
     membership_grace_days: { type: 'int', label: 'Grace period (days)', required: true, min: 0, max: 365 },
     membership_notice_days: { type: 'int', label: 'First reminder (days before expiry)', required: true, min: 7, max: 90 },
+  },
+  // Resend's free plan allows 100 emails a day in all; reminders take at most this many.
+  reminders: {
+    membership_reminder_daily_limit: { type: 'int', label: 'Reminder emails per day', required: true, min: 0, max: 5000 },
   },
 };
 

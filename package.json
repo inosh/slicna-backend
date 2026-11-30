@@ -9,6 +9,8 @@
     "init-db": "node db/init-db.js",
     "seed": "node db/seed.js",
     "create-admin": "node db/create-admin.js",
+    "backup": "node db/backup-to-r2.js",
+    "download-backup": "node db/download-backup.js",
     "reminders": "node db/run-reminders.js"
   },
   "dependencies": {

@@ -8,7 +8,7 @@
 //   POST   /events                                add (multipart: photo, attachment PDF or image)
 //   PUT    /events/:id                            edit (remove_image / remove_attachment)
 //   PATCH  /events/:id/status                     open registration (from opening soon) or close it
-//   DELETE /events/:id                            delete (only without registrations)
+//   DELETE /events/:id                            delete, with its registrations and all their files
 //   GET    /events/:id/registrations.xlsx?status=  Excel download (same rows as the PDF)
 //   GET    /events/:id/registrations.pdf?status=   PDF download (A3 table)
 //   Registrations
@@ -341,20 +341,31 @@ router.patch('/events/:id/status', form, async (req, res, next) => {
   }
 });
 
+// As on SLNA, an event is deleted together with its registrations (one transaction),
+// after the admin panel's warning. Then its files go too: the poster and brochure
+// (public) and every registrant's payment slip (private, events/<id>/registrations/...).
 router.delete('/events/:id', async (req, res, next) => {
+  const id = parseId(req.params.id);
+  if (!id) return notFound(res, 'Event not found.');
+  const client = await pool.connect();
   try {
-    const id = parseId(req.params.id);
-    const count = (await pool.query('SELECT count(*)::int AS n FROM event_registrations WHERE event_id = $1', [id])).rows[0].n;
-    if (count) {
-      return res.status(409).json({ error: `This event has ${count} registration${count > 1 ? 's' : ''}, so it can't be deleted. Delete the registrations first, or keep the event.` });
+    await client.query('BEGIN');
+    const regs = await client.query('DELETE FROM event_registrations WHERE event_id = $1', [id]);
+    const row = (await client.query('DELETE FROM events WHERE id = $1 RETURNING *', [id])).rows[0];
+    if (!row) {
+      await client.query('ROLLBACK');
+      return notFound(res, 'Event not found.');
     }
-    const row = (await pool.query('DELETE FROM events WHERE id = $1 RETURNING *', [id])).rows[0];
-    if (!row) return notFound(res, 'Event not found.');
+    await client.query('COMMIT');
     deleteUpload(row.photo_url);
     deleteUpload(row.attachment_url);
-    res.json({ success: true });
+    deletePrivateFolder(`events/${id}`);
+    res.json({ success: true, registrations_deleted: regs.rowCount });
   } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
     next(err);
+  } finally {
+    client.release();
   }
 });
 
