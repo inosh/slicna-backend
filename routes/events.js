@@ -112,17 +112,24 @@ router.post('/:id/member-check', lookupLimiter, async (req, res, next) => {
 
 // References read REG-<event date>-<number>, e.g. REG-20261219-0001. The number
 // counts up per event date (two events on one day share the count, so their
-// references never clash). It is taken inside the save transaction, under a lock
-// on that date, so two registrations at the same moment never get the same number.
+// references never clash) and comes from event_registration_counters, which only
+// counts up: a deleted registration's number is never given to someone else.
+// The counter row is locked until the save commits, so two registrations at the
+// same moment never get the same number. A date's first number follows any
+// references already saved for it.
 async function nextReference(client, eventDate) {
-  const prefix = `REG-${String(eventDate).slice(0, 10).replace(/-/g, '')}-`;
-  await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [prefix]);
-  const last = (await client.query(
-    `SELECT max(substring(reference_number FROM ${prefix.length + 1})::int) AS n FROM event_registrations
-     WHERE reference_number LIKE $1 AND substring(reference_number FROM ${prefix.length + 1}) ~ '^[0-9]+$'`,
-    [`${prefix}%`]
-  )).rows[0].n;
-  return prefix + String((last || 0) + 1).padStart(4, '0');
+  const date = String(eventDate).slice(0, 10);
+  const prefix = `REG-${date.replace(/-/g, '')}-`;
+  const { n } = (await client.query(
+    `INSERT INTO event_registration_counters AS c (ref_date, last_number)
+     VALUES ($1, (SELECT coalesce(max(substring(reference_number FROM ${prefix.length + 1})::int), 0) + 1
+                  FROM event_registrations
+                  WHERE reference_number LIKE $2 AND substring(reference_number FROM ${prefix.length + 1}) ~ '^[0-9]+$'))
+     ON CONFLICT (ref_date) DO UPDATE SET last_number = c.last_number + 1
+     RETURNING last_number AS n`,
+    [date, `${prefix}%`]
+  )).rows[0];
+  return prefix + String(n).padStart(4, '0');
 }
 
 // Designation on the registration form (it replaced Workplace address).

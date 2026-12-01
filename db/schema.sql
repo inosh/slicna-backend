@@ -689,6 +689,19 @@ CREATE INDEX IF NOT EXISTS event_registrations_event_idx ON public.event_registr
 -- One live registration per person per event (a rejected one can be redone).
 CREATE UNIQUE INDEX IF NOT EXISTS event_registrations_once ON public.event_registrations (event_id, upper(nic_number)) WHERE status <> 'rejected';
 
+-- Table: public.event_registration_counters
+-- The last number used in registration references for each event date
+-- (REG-20261219-0001, -0002, ...). It only counts up, so a number is never
+-- given out twice, even after a registration is deleted. To start test data
+-- again from 0001 (local only): DELETE FROM event_registration_counters;
+
+CREATE TABLE IF NOT EXISTS public.event_registration_counters
+(
+    ref_date date NOT NULL,
+    last_number integer NOT NULL,
+    CONSTRAINT event_registration_counters_pkey PRIMARY KEY (ref_date)
+);
+
 -- Table: public.contact_messages
 -- Messages from the website's Contact page (routes/contact.js). status: new ->
 -- read (opened or replied). admin_reply / replied_at / replied_by: the last
