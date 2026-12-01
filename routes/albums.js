@@ -1,6 +1,6 @@
 // routes/albums.js
 // Gallery:
-//   GET    /api/albums                  public: albums in order, each with photos + cover_photo
+//   GET    /api/albums                  public: albums newest first by date (undated last), each with photos + cover_photo
 //                                       (and news_id / news_title when it belongs to a news article)
 //   POST   /api/albums/:id/photos       admin: add photos or videos (multipart "photos", up to 50)
 //   PUT    /api/albums/photos/:photoId  admin: edit a photo's caption / order
@@ -30,15 +30,17 @@ const ALBUM_FIELDS = {
   title: { type: 'text', label: 'Title', required: true, max: 200 },
   description: { type: 'text', label: 'Description', max: 2000 },
   event_date: { type: 'date', label: 'Date' },
-  display_order: { type: 'int', label: 'Display order', default: 0 },
 };
+// Albums are ordered by their date, newest first (undated last), in the Gallery and the
+// admin list alike; there's no manual album order. Photos inside an album keep theirs.
+const ALBUM_ORDER = 'event_date DESC NULLS LAST, id DESC';
 
 router.get('/', async (req, res, next) => {
   try {
     const albums = (await pool.query(
       `SELECT a.*, n.id AS news_id, n.title AS news_title
        FROM albums a LEFT JOIN news n ON n.album_id = a.id
-       ORDER BY a.display_order ASC, a.id ASC`
+       ORDER BY a.event_date DESC NULLS LAST, a.id DESC`
     )).rows;
     const photos = (await pool.query('SELECT * FROM album_photos ORDER BY display_order ASC, id ASC')).rows;
     res.json(albums.map((album) => {
@@ -58,13 +60,16 @@ router.post('/', requireAuth, mediaUpload('albums').array('photos', 50), async (
   const client = await pool.connect();
   try {
     const values = parseFields(req.body, ALBUM_FIELDS);
+    // The Gallery sorts albums newest first by date (undated ones last), so a new
+    // album without a date is dated today (Sri Lanka time).
+    if (!values.event_date) values.event_date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Colombo' }).format(new Date());
     if (!req.files || !req.files.length) throw validationError('Please choose at least one photo for the album.');
     checkMediaSizes(req.files);
 
     await client.query('BEGIN');
     const album = (await client.query(
-      'INSERT INTO albums (title, description, event_date, display_order) VALUES ($1, $2, $3, $4) RETURNING *',
-      [values.title, values.description, values.event_date, values.display_order]
+      'INSERT INTO albums (title, description, event_date) VALUES ($1, $2, $3) RETURNING *',
+      [values.title, values.description, values.event_date]
     )).rows[0];
     const photos = [];
     for (const [i, file] of req.files.entries()) {
@@ -157,7 +162,7 @@ router.delete('/:id', requireAuth, async (req, res, next) => {
 // GET /:id, PUT /:id and DELETE /:id (POST / is handled above).
 router.use('/', crudRouter({
   table: 'albums',
-  orderBy: 'display_order ASC, id ASC',
+  orderBy: ALBUM_ORDER,
   fields: ALBUM_FIELDS,
 }));
 

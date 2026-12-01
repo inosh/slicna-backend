@@ -13,7 +13,7 @@ const pool = require('../db/pool');
 const M = require('../lib/membership');
 const E = require('../lib/events');
 const { parseFields, parseId, validationError } = require('../lib/crud');
-const { privateUpload, uploadedKey, discardUploads } = require('../lib/private-files');
+const { privateUpload, uploadedKey, discardUploads, deletePrivateFolder, movePrivateFolder } = require('../lib/private-files');
 const { sendMailInBackground } = require('../lib/mail');
 const emails = require('../lib/event-emails');
 const { syncSeats, usesSeats, seatsTaken } = require('../lib/event-seats');
@@ -110,8 +110,20 @@ router.post('/:id/member-check', lookupLimiter, async (req, res, next) => {
 
 // ---------- Registration ----------
 
-const REF_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const newReference = () => 'REG-' + [...crypto.randomBytes(8)].map((b) => REF_CHARS[b % REF_CHARS.length]).join('');
+// References read REG-<event date>-<number>, e.g. REG-20261219-0001. The number
+// counts up per event date (two events on one day share the count, so their
+// references never clash). It is taken inside the save transaction, under a lock
+// on that date, so two registrations at the same moment never get the same number.
+async function nextReference(client, eventDate) {
+  const prefix = `REG-${String(eventDate).slice(0, 10).replace(/-/g, '')}-`;
+  await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [prefix]);
+  const last = (await client.query(
+    `SELECT max(substring(reference_number FROM ${prefix.length + 1})::int) AS n FROM event_registrations
+     WHERE reference_number LIKE $1 AND substring(reference_number FROM ${prefix.length + 1}) ~ '^[0-9]+$'`,
+    [`${prefix}%`]
+  )).rows[0].n;
+  return prefix + String((last || 0) + 1).padStart(4, '0');
+}
 
 // Designation on the registration form (it replaced Workplace address).
 const DESIGNATIONS = ['Nursing Officer Grade 03', 'Nursing Officer Grade 02', 'Nursing Officer Grade 01', 'Nursing Sister',
@@ -133,18 +145,22 @@ const PAYMENT_FIELDS = {
   payment_date: { type: 'date', label: 'Payment date', required: true },
 };
 
-// Receipts go to events/<event id>/registrations/<reference>/.
-function assignReference(req, res, next) {
-  req.registrationReference = newReference();
+// The slip is saved before the reference is known, so it goes into an
+// events/<event id>/registrations/upload-<code>/ folder that is moved to
+// .../registrations/<reference>/ when the registration is saved.
+function assignUploadCode(req, res, next) {
+  req.uploadCode = crypto.randomBytes(6).toString('hex');
   next();
 }
+const registrationsFolder = (req) => `events/${parseId(req.params.id) || 'unknown'}/registrations`;
 
 router.post(
   '/:id/registrations',
   registerLimiter,
-  assignReference,
-  privateUpload((req) => `events/${parseId(req.params.id) || 'unknown'}/registrations/${req.registrationReference}`, { receipt: 'document' }),
+  assignUploadCode,
+  privateUpload((req) => `${registrationsFolder(req)}/upload-${req.uploadCode}`, { receipt: 'document' }),
   async (req, res, next) => {
+    let reference = null;
     try {
       const event = await getEvent(parseId(req.params.id));
       if (!event || event.category !== 'cpd') throw Object.assign(new Error('Event not found.'), { statusCode: 404 });
@@ -205,7 +221,6 @@ router.post(
       }
 
       const row = {
-        reference_number: req.registrationReference,
         event_id: event.id,
         event_title: event.title,
         event_date: event.event_date,
@@ -219,7 +234,6 @@ router.post(
         ...payment,
         receipt_key: amountDue > 0 ? receiptKey : null,
       };
-      const columns = Object.keys(row);
       let saved;
       let seats = null;
       // One registration at a time per event (row lock), so a seat limit with a hard stop is never overshot.
@@ -229,6 +243,15 @@ router.post(
         const locked = (await client.query('SELECT * FROM events WHERE id = $1 FOR UPDATE', [event.id])).rows[0];
         if (locked.seats_closed) throw validationError(SEATS_FULL);
         if (usesSeats(locked) && locked.seat_hard_stop && await seatsTaken(client, locked.id) >= Number(locked.seat_limit)) throw validationError(SEATS_FULL);
+        reference = await nextReference(client, locked.event_date);
+        row.reference_number = reference;
+        if (row.receipt_key) {
+          const from = `${registrationsFolder(req)}/upload-${req.uploadCode}/`;
+          const to = `${registrationsFolder(req)}/${reference}/`;
+          await movePrivateFolder(from, to);
+          row.receipt_key = row.receipt_key.replace(from, to);
+        }
+        const columns = Object.keys(row);
         saved = (await client.query(
           `INSERT INTO event_registrations (${columns.join(', ')}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING *`,
           Object.values(row)
@@ -262,6 +285,8 @@ router.post(
       });
     } catch (err) {
       discardUploads(req);
+      deletePrivateFolder(`${registrationsFolder(req)}/upload-${req.uploadCode}`);
+      if (reference) deletePrivateFolder(`${registrationsFolder(req)}/${reference}`);
       next(err);
     }
   }

@@ -67,7 +67,7 @@ Two kinds of event (`category`): **CPD events** (Workshop, Webinar, Conference, 
 |---|---|
 | `GET /api/events` / `GET /api/events/:id` | Events with status, fee summary and fee per category (`fee_by_category`); one event also returns bank details when it is paid |
 | `POST /api/events/:id/member-check` | Membership number (the year may be left out when the number is unique) → the member's category, whether their membership counts (active, renewal due or grace period) and their fee |
-| `POST /api/events/:id/registrations` | Register (multipart). Members are checked against the member register and pay their category's fee. Paid registrations need `pay_by`, `payment_date` and `receipt` (image/PDF). One live registration per NIC per event. Returns a reference like `REG-7KQ2M9XA` |
+| `POST /api/events/:id/registrations` | Register (multipart). Members are checked against the member register and pay their category's fee. Paid registrations need `pay_by`, `payment_date` and `receipt` (image/PDF). One live registration per NIC per event. Returns a reference like `REG-20261219-0001` (event date, then a number that counts up per event date) |
 
 **Admin endpoints** are under `/api/events/admin/*`: add, edit and delete events (`photo` image and `attachment` brochure, a PDF or an image; events with registrations can't be deleted), review registrations (confirm, reject with a reason, back to pending, delete, payment slip), counts per status, an Excel file and a PDF of an event's registrations (same columns and order, filtered by status as in SLNA). See the header comment in `routes/events-admin.js`.
 
