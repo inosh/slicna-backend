@@ -58,8 +58,9 @@ router.get('/:id', async (req, res, next) => {
 // records have no NIC, and some members aren't in the register yet. The year
 // may be left out when only one member has that number.
 const NUMBER_FORMAT = 'Please enter your membership number like GM 0012/25 (LT, GM, OM or PM and the number; the year is optional).';
-// A number not in the register is accepted at its category's fee, but then the year is needed to record it.
-const needYear = (parsed) => `We couldn't find ${parsed.serial} in our register. Please add the year from your membership card, for example ${parsed.serial}/25.`;
+// A number not in the register is accepted at its category's fee, with or
+// without the year (recorded as typed, e.g. "GM 0074" or "GM 0074/26").
+const typedNumber = (parsed) => parsed.number || parsed.serial;
 
 // What a member pays for this event, or why they can't use the member rate.
 async function memberQuote(event, member) {
@@ -92,12 +93,11 @@ router.post('/:id/member-check', lookupLimiter, async (req, res, next) => {
     if (!parsed) return res.status(400).json({ error: NUMBER_FORMAT });
     const member = await M.findMemberByNumber(req.body.membership_number);
     if (member) return res.json(await memberQuote(event, member));
-    if (!parsed.number) return res.status(400).json({ error: needYear(parsed) });
     // Not in the register (yet): the prefix gives the category and the fee; SLICNA checks it later.
     res.json({
       found: false,
       eligible: true,
-      membership_number: parsed.number,
+      membership_number: typedNumber(parsed),
       category: parsed.category,
       category_label: M.CATEGORIES[parsed.category],
       fee: E.feeFor(event, parsed.category),
@@ -133,8 +133,9 @@ async function nextReference(client, eventDate) {
 }
 
 // Designation on the registration form (it replaced Workplace address).
+// "Other" needs the designation typed in (designation_other), and that is what is saved.
 const DESIGNATIONS = ['Nursing Officer Grade 03', 'Nursing Officer Grade 02', 'Nursing Officer Grade 01', 'Nursing Sister',
-  'Sp. Grade Nursing Officer', 'Nursing Tutor', 'Student', 'Other'];
+  'Ward Master', 'Sp. Grade Nursing Officer', 'Nursing Tutor', 'Student', 'Other'];
 const REGISTRATION_FIELDS = {
   full_name: { type: 'text', label: 'Full name', required: true, max: 255 },
   certificate_name: { type: 'text', label: 'Name on the certificate', required: true, max: 255 },
@@ -174,6 +175,12 @@ router.post(
       if (!E.registrationOpen(event, M.today())) throw validationError(event.seats_closed ? SEATS_FULL : 'Registration for this event is not open.');
 
       const values = parseFields(req.body, REGISTRATION_FIELDS);
+      if (values.designation === 'Other') {
+        const typed = String(req.body.designation_other || '').trim();
+        if (!typed) throw validationError('Please specify your designation.');
+        if (typed.length > 60) throw validationError('Designation must be 60 characters or fewer.');
+        values.designation = typed;
+      }
       const foreign = req.body.registrant_type === 'foreign';
       values.nic_number = M.normaliseNic(values.nic_number);
       if (foreign) {
@@ -198,13 +205,12 @@ router.post(
         const parsed = M.parseMembershipNumber(req.body.membership_number);
         if (!parsed) throw validationError(NUMBER_FORMAT);
         member = await M.findMemberByNumber(req.body.membership_number);
-        if (!member && !parsed.number) throw validationError(needYear(parsed));
         if (member) {
           const quote = await memberQuote(event, member);
           if (!quote.eligible) throw validationError(quote.message);
         }
         feeCategory = member ? member.category : parsed.category;
-        membershipNumber = member ? member.membership_number : parsed.number;
+        membershipNumber = member ? member.membership_number : typedNumber(parsed);
       } else if (foreign) {
         // Attending online (FO) or physically (FP).
         feeCategory = req.body.attendance === 'physical' ? 'FP' : req.body.attendance === 'online' ? 'FO' : null;
