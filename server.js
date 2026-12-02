@@ -24,9 +24,16 @@ const membershipRoutes = require('./routes/membership');
 const membershipAdminRoutes = require('./routes/membership-admin');
 
 const storage = require('./lib/storage');
+const pool = require('./db/pool');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
+
+// Railway puts one proxy in front of the app. Trusting it makes req.ip the
+// visitor's own address, so each rate limiter counts per visitor instead of
+// treating everyone as one (which would let one person's failed logins or
+// form posts block the whole site).
+app.set('trust proxy', 1);
 
 // crossOriginResourcePolicy is relaxed so the frontend (a different origin)
 // can load images from /uploads.
@@ -80,8 +87,19 @@ app.use('/api/contact', contactRoutes);
 app.use('/api/membership/admin', membershipAdminRoutes);
 app.use('/api/membership', membershipRoutes);
 
-app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', message: 'SLICNA backend is running.' });
+// Also checks the database, so uptime monitoring notices a database outage
+// (503) and not only a stopped server.
+app.get('/api/health', async (req, res) => {
+  try {
+    await Promise.race([
+      pool.query('SELECT 1'),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), 5000)),
+    ]);
+    res.json({ status: 'ok', message: 'SLICNA backend is running.', database: 'ok' });
+  } catch (err) {
+    console.error('Health check: database not reachable:', err.message);
+    res.status(503).json({ status: 'error', message: 'The database is not reachable.', database: 'error' });
+  }
 });
 
 app.use('/api', (req, res) => {
