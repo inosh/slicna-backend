@@ -57,7 +57,7 @@ router.get('/:id', async (req, res, next) => {
 // Members are found by membership number alone (M.findMemberByNumber): older
 // records have no NIC, and some members aren't in the register yet. The year
 // may be left out when only one member has that number.
-const NUMBER_FORMAT = 'Please enter your membership number like GM 0012/25 (LT, GM, OM or PM and the number; the year is optional).';
+const NUMBER_FORMAT = 'Please enter your membership number like GM 0012/25 or GM 0012 (LT, GM, OM or PM and the number; the year is optional).';
 // A number not in the register is accepted at its category's fee, with or
 // without the year (recorded as typed, e.g. "GM 0074" or "GM 0074/26").
 const typedNumber = (parsed) => parsed.number || parsed.serial;
