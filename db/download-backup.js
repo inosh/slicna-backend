@@ -89,7 +89,12 @@ async function main() {
   console.log(`  psql -h <host> -p <port> -U <user> -d <dbname> -f "${outPath}"`);
 }
 
-main().catch((err) => {
-  console.error('Failed:', err.message);
-  process.exit(1);
-});
+// Used by db/restore-local.js; runs main() only when started directly.
+module.exports = { listBackups, downloadAndDecompress };
+
+if (require.main === module) {
+  main().catch((err) => {
+    console.error('Failed:', err.message);
+    process.exit(1);
+  });
+}
